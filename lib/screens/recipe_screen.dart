@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:zero_waste_chef/services/gamification_service.dart';
 import 'fridge_screen.dart'; // Чтобы видеть модель Ingredient
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -281,13 +280,11 @@ class _RecipeScreenState extends State<RecipeScreen> {
           _stepsChecks = List.generate(_recipe!.steps.length, (index) => false);
         });
 
-        // 🟢 НАЧИСЛЕНИЕ XP ЧЕРЕЗ СИСТЕМУ ЛОКАЛИЗАЦИИ:
+        // Show only the reward confirmed by the server.
         try {
-          const int reward = 25;
-          final gamification = GamificationService();
-          await gamification.recordRecipeGenerated(xpReward: reward);
-
-          if (mounted) {
+          // The Worker has already recorded XP. Never award from the client.
+          final int reward = (data['xp_awarded'] as num?)?.toInt() ?? 0;
+          if (mounted && reward > 0) {
             final l10n = AppLocalizations.of(context)!;
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -305,7 +302,7 @@ class _RecipeScreenState extends State<RecipeScreen> {
             );
           }
         } catch (e) {
-          logger.w("Не удалось начислить XP: $e");
+          logger.w("Не удалось показать уведомление XP: $e");
         }
 
 

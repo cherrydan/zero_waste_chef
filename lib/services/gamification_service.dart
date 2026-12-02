@@ -1,111 +1,69 @@
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
 import 'package:zero_waste_chef/services/app_logger.dart';
 
 import '../models/chef_stats.dart';
 
+/// Display-only client. All awards are recorded by the Worker during /generate.
 class GamificationService {
-  String _localKeyFor(String? uid) {
-  return uid == null ? 'chef_stats_guest' : 'chef_stats_$uid';
-}
-
-
   ChefStats _stats = const ChefStats();
-  ChefStats get stats => _stats;
+  String? _ownerUid;
+  int _loadVersion = 0;
+  bool _isLoaded = false;
 
+  ChefStats get stats =>
+      FirebaseAuth.instance.currentUser?.uid == _ownerUid
+          ? _stats
+          : const ChefStats();
+
+  bool get isLoaded => _isLoaded &&
+      _ownerUid != null &&
+      FirebaseAuth.instance.currentUser?.uid == _ownerUid;
 
   Future<void> load() async {
-  final user = FirebaseAuth.instance.currentUser;
-  final localKey = _localKeyFor(user?.uid);
-
-_stats = const ChefStats();
-
-final prefs = await SharedPreferences.getInstance();
-
-
-  // 1. Try to load from local cache first (Instant UI update)
-  final String? localData = prefs.getString(localKey);
-  if (localData != null) {
-    _stats = ChefStats.fromMap(jsonDecode(localData));
-  }
-
-  // 2. Sync with Firestore if user is logged in
-  if (user != null) {
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .collection('stats')
-          .doc('gamification')
-          .get();
-
-      if (doc.exists) {
-        _stats = ChefStats.fromMap(doc.data()!);
-        // Update local cache with latest cloud data
-        await prefs.setString(localKey, jsonEncode(_stats.toMap()));
-      }
-    } catch (e, stack) {
-      // Логируем в Debug Console красиво с трейсом, без мусора в релизе:
-      logger.w("⚠️ Failed to sync stats from Firestore (using local cache): $e", error: e, stackTrace: stack);
-    }
-}
-  }
-
-  Future<void> _save(ChefStats newStats) async {
+    final version = ++_loadVersion;
     final user = FirebaseAuth.instance.currentUser;
-    final localKey = _localKeyFor(user?.uid);
+    _stats = const ChefStats();
+    _ownerUid = user?.uid;
+    _isLoaded = false;
+    if (user == null) return;
 
-    _stats = newStats;
-
-    // 1. Локально (SharedPreferences):
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(localKey, jsonEncode(_stats.toMap()));
-
-    // 2. В облако (Firestore):
-    if (user != null) {
-      try {
-        final docRef = FirebaseFirestore.instance
-            .collection('users')
-            .doc(user.uid)
-            .collection('stats')
-            .doc('gamification');
-
-        // 🟢 ТВОЯ СТРОЧКА ЗДЕСЬ: вызови docRef.set(...) и передай туда мапу!
-        await docRef.set(_stats.toMap());
-        
-      } catch (e, stack) {
-        logger.w("⚠️ Could not save stats to Firestore: $e", error: e, stackTrace: stack);
+    try {
+      final token = await user.getIdToken();
+      if (token == null || token.isEmpty) {
+        throw Exception('SIGN_IN_REQUIRED');
       }
-    }
-  }
-
-
-  
-  Future<void> addXp(int amount) async {
-  if (amount <= 0) return;
-
-  final updatedStats = _stats.copyWith(xp: _stats.xp + amount);
-  await _save(updatedStats);
+      final response = await http.get(
+        Uri.parse(
+          'https://zero-waste-chef-api.danilcerepuhin.workers.dev/stats',
+        ),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw Exception('STATS_HTTP_${response.statusCode}');
+      }
+      final body = jsonDecode(utf8.decode(response.bodyBytes))
+          as Map<String, dynamic>;
+      final loaded = ChefStats.fromMap(
+        Map<String, dynamic>.from(body['stats'] as Map),
+      );
+      if (version != _loadVersion ||
+    FirebaseAuth.instance.currentUser?.uid != user.uid) {
+  return;
 }
-
-  /// Начисляет опыт за успешную генерацию рецепта
-  Future<void> recordRecipeGenerated({int xpReward = 25}) async {
-    // Убеждаемся, что перед начислением статистика загружена
-    if (_stats.lastActiveDate == null && _stats.xp == 0) {
-      await load();
+      _stats = loaded;
+      _isLoaded = true;
+    } catch (e, stack) {
+      // Do not trust old SharedPreferences or Firestore values on failure.
+      logger.w('Could not load server stats', error: e, stackTrace: stack);
     }
-
-    final updated = _stats.copyWith(
-      xp: _stats.xp + xpReward,
-      recipesGenerated: _stats.recipesGenerated + 1,
-      lastActiveDate: DateTime.now(),
-    );
-
-    await _save(updated);
   }
 
+  // Compatibility with screens outside the supplied files. These methods only
+  // refresh the server balance; their arguments can never award any XP.
+  Future<void> addXp(int amount) => load();
 
+  Future<void> recordRecipeGenerated({int xpReward = 25}) => load();
 }

@@ -436,6 +436,46 @@ async function activate(request, db, uid) {
   return json({ activated: true });
 }
 
+// Only the server calls this after a valid upstream recipe. The event identity
+// comes from the quota reservation, never from client JSON or request headers.
+async function awardGeneration(db, uid, day, attempt) {
+  const row = await db.prepare(`
+    INSERT INTO karma_events(uid, usage_date, attempt_no, xp, awarded_at)
+    SELECT ?, ?, ?, 25, ?
+    WHERE EXISTS (
+      SELECT 1 FROM daily_usage
+      WHERE uid = ? AND usage_date = ? AND request_count >= ?
+    ) AND EXISTS (SELECT 1 FROM testers WHERE uid = ? AND enabled = 1)
+    ON CONFLICT(uid, usage_date, attempt_no) DO NOTHING
+    RETURNING xp
+  `).bind(uid, day, attempt, new Date().toISOString(), uid, day, attempt, uid).first();
+  return row?.xp || 0;
+}
+
+async function getStats(db, uid) {
+  // One snapshot: balance and recipe count derive from the same immutable ledger.
+  const row = await db.prepare(`
+    SELECT
+      COALESCE(b.xp, 0) + e.xp AS xp,
+      COALESCE(b.recipes_generated, 0) + e.generated AS recipesGenerated,
+      COALESCE(b.recipes_completed, 0) AS recipesCompleted,
+      COALESCE(b.saved_ingredients, 0) AS savedIngredients,
+      COALESCE(b.streak, 0) AS streak,
+      CASE
+        WHEN e.last_active IS NULL THEN b.last_active_date
+        WHEN b.last_active_date IS NULL THEN e.last_active
+        WHEN e.last_active > b.last_active_date THEN e.last_active
+        ELSE b.last_active_date
+      END AS lastActiveDate
+    FROM (
+      SELECT COALESCE(SUM(xp), 0) AS xp, COUNT(*) AS generated,
+        MAX(awarded_at) AS last_active
+      FROM karma_events WHERE uid = ?
+    ) e LEFT JOIN karma_baselines b ON b.uid = ?
+  `).bind(uid, uid).first();
+  return row;
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -447,18 +487,18 @@ export default {
           service: 'ZeroWasteChef API',
         });
       }
-      if (!['/generate', '/quota', '/activate'].includes(path)) {
+      if (!['/generate', '/quota', '/activate', '/stats'].includes(path)) {
         return json({ error: 'NOT_FOUND' }, 404);
       }
       const expectedMethod =
-        path === '/quota' ? 'GET' : 'POST';
+        (path === '/quota' || path === '/stats') ? 'GET' : 'POST';
       if (request.method !== expectedMethod) {
         return json({ error: 'METHOD_NOT_ALLOWED' }, 405);
       }
       if (
         !env.DB ||
         !env.FIREBASE_PROJECT_ID ||
-        !env.OPENAI_API_KEY
+        (path === '/generate' && !env.OPENAI_API_KEY)
       ) {
         throw new HttpError(503, 'SERVER_NOT_CONFIGURED');
       }
@@ -467,6 +507,7 @@ export default {
         env.FIREBASE_PROJECT_ID,
       );
       const db = env.DB.withSession('first-primary');
+      if (path === '/stats') return json({ stats: await getStats(db, uid) });
     if (path === '/activate') return await activate(request, db, uid);
       const tester = await db.prepare(
         'SELECT enabled, daily_limit FROM testers WHERE uid = ?',
@@ -502,8 +543,10 @@ export default {
         prompt,
         env.OPENAI_API_KEY,
       );
+      const xpAwarded = await awardGeneration(db, uid, day, used);
       return json({
         recipe,
+        xp_awarded: xpAwarded,
         remaining: Math.max(0, tester.daily_limit - used),
         limit: tester.daily_limit,
         date: day,
