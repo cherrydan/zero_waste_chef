@@ -1,13 +1,20 @@
+import 'photo_import_screen.dart';
+
+import 'package:image_picker/image_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zero_waste_chef/screens/profile_screen.dart';
+
 import 'dart:convert';
+
 import 'recipe_screen.dart';
 import 'favorites_screen.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:zero_waste_chef/utils/date_helpers.dart';
+
 import '../l10n/app_localizations.dart';
 import '../services/purchase_service.dart'; // 🟢 Для доступа к сервису покупок
 
@@ -100,7 +107,7 @@ class _FridgeScreenState extends State<FridgeScreen> {
   DateTime? _selectedExpiryDate; // Временная переменная для нового продукта
 
   String?
-      _premiumExpirationDate; // 🟢 Переменная для хранения даты окончания подписки
+  _premiumExpirationDate; // 🟢 Переменная для хранения даты окончания подписки
 
   final List<PopularProduct> _popularProducts = [
     PopularProduct(id: 'tomatoes', emoji: '🍅'),
@@ -116,15 +123,14 @@ class _FridgeScreenState extends State<FridgeScreen> {
 
   // Функция сохранения холодильника в память телефона и Firestore
   Future<void> _saveFridgeData() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    // Используем наш новый метод toJson() для правильного сохранения дат!
-    final listJson = _ingredients.map((it) => it.toJson()).toList();
-
-    await prefs.setString('fridge_list', jsonEncode(listJson));
-
+    // Capture the owner and contents before any asynchronous work.
     final user = auth.currentUser;
-
+    final listJson = _ingredients.map((it) => it.toJson()).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'fridge_list_${user?.uid ?? 'guest'}',
+      jsonEncode(listJson),
+    );
     if (user != null) {
       await db.collection('fridges').doc(user.uid).set({
         'ingredients': listJson,
@@ -150,7 +156,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
 
   // Загружаем и проверяем лимит генераций на сегодняшний день
   Future<bool> _loadDailyGenerationsLimit() async {
-    if (!mounted) return false;
+    if (!mounted) {
+      return false;
+    }
 
     setState(() {
       _isQuotaLoading = true;
@@ -170,19 +178,21 @@ class _FridgeScreenState extends State<FridgeScreen> {
         throw Exception('SIGN_IN_REQUIRED');
       }
 
-      final response = await http.get(
-        Uri.parse('$_apiBase/quota'),
-        headers: {
-          'Authorization': 'Bearer $token',
-        },
-      ).timeout(const Duration(seconds: 20));
+      final response = await http
+          .get(
+            Uri.parse('$_apiBase/quota'),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 403) {
         final errorData = jsonDecode(utf8.decode(response.bodyBytes));
         final errorCode = errorData is Map ? errorData['error'] : null;
         if (errorCode == 'TESTER_ACCESS_REQUIRED' ||
             errorCode == 'TESTER_DISABLED') {
-          if (!mounted || auth.currentUser?.uid != user.uid) return false;
+          if (!mounted || auth.currentUser?.uid != user.uid) {
+            return false;
+          }
           setState(() {
             _needsInvitation = errorCode == 'TESTER_ACCESS_REQUIRED';
             _testerDisabled = errorCode == 'TESTER_DISABLED';
@@ -195,9 +205,8 @@ class _FridgeScreenState extends State<FridgeScreen> {
         throw Exception('QUOTA_HTTP_${response.statusCode}');
       }
 
-      final data = jsonDecode(
-        utf8.decode(response.bodyBytes),
-      ) as Map<String, dynamic>;
+      final data =
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
 
       final limit = data['limit'];
       final remaining = data['remaining'];
@@ -212,7 +221,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
         throw Exception('INVALID_QUOTA_RESPONSE');
       }
 
-      if (!mounted) return false;
+      if (!mounted) {
+        return false;
+      }
 
       if (auth.currentUser?.uid != user.uid) {
         throw Exception('ACCOUNT_CHANGED');
@@ -233,10 +244,7 @@ class _FridgeScreenState extends State<FridgeScreen> {
       debugPrint('Quota loading failed: $e');
 
       if (mounted) {
-        _showInfo(
-          AppLocalizations.of(context)!.aiErrorFallback,
-          Colors.orange,
-        );
+        _showInfo(AppLocalizations.of(context)!.aiErrorFallback, Colors.orange);
       }
 
       return false;
@@ -257,10 +265,13 @@ class _FridgeScreenState extends State<FridgeScreen> {
 
     bool isPremium = await PurchaseService.isUserPremium();
     // 🟢 Получаем дату окончания, если пользователь Premium
-    String? expirationDate =
-        isPremium ? await PurchaseService.getPremiumExpirationDate() : null;
+    String? expirationDate = isPremium
+        ? await PurchaseService.getPremiumExpirationDate()
+        : null;
 
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
 
     setState(() {
       _isUserPremium = isPremium;
@@ -269,7 +280,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
   }
 
   Future<void> _openRecipe() async {
-    if (_isOpeningRecipe || _isQuotaLoading) return;
+    if (_isOpeningRecipe || _isQuotaLoading) {
+      return;
+    }
 
     setState(() {
       _isOpeningRecipe = true;
@@ -279,16 +292,15 @@ class _FridgeScreenState extends State<FridgeScreen> {
       // Проверяем свежий остаток перед каждой генерацией.
       final loaded = await _loadDailyGenerationsLimit();
 
-      if (!mounted || !loaded) return;
+      if (!mounted || !loaded) {
+        return;
+      }
 
       final l10n = AppLocalizations.of(context)!;
       final remaining = _maxDailyGenerations - _dailyGenerationsCount;
 
       if (remaining <= 0) {
-        _showInfo(
-          l10n.freeGenerations(0, _maxDailyGenerations),
-          Colors.orange,
-        );
+        _showInfo(l10n.freeGenerations(0, _maxDailyGenerations), Colors.orange);
         return;
       }
 
@@ -310,7 +322,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
       );
 
       // Обновляем остаток и после успеха, и после ошибки генерации.
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       await _loadDailyGenerationsLimit();
     } finally {
       if (mounted) {
@@ -332,9 +346,15 @@ class _FridgeScreenState extends State<FridgeScreen> {
     // Если юзер вошел - пробуем облако
     if (user != null) {
       try {
-        final doc = await db.collection('fridges').doc(user.uid).get();
+        final doc = await db
+            .collection('fridges')
+            .doc(user.uid)
+            .get()
+            .timeout(const Duration(seconds: 15));
 
-        if (!mounted) return;
+        if (!mounted || auth.currentUser?.uid != user.uid) {
+          return;
+        }
 
         if (doc.exists && doc.data() != null) {
           final List<dynamic> cloudList =
@@ -343,15 +363,28 @@ class _FridgeScreenState extends State<FridgeScreen> {
           // Станет:
           setState(() {
             _ingredients.clear();
-            _ingredients.addAll(cloudList
-                .map((e) => Ingredient.fromJson(e as Map<String, dynamic>)));
+            _ingredients.addAll(
+              cloudList.map(
+                (e) => Ingredient.fromJson(e as Map<String, dynamic>),
+              ),
+            );
           });
 
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            'fridge_list_${user.uid}',
+            jsonEncode(cloudList),
+          );
+          if (!mounted || auth.currentUser?.uid != user.uid) {
+            return;
+          }
           _showInfo(l10n.cloudDataLoaded, Colors.green);
           return;
         }
       } catch (e) {
-        if (!mounted) return;
+        if (!mounted || auth.currentUser?.uid != user.uid) {
+          return;
+        }
         _showInfo(l10n.offlineModeCloudError, Colors.red);
       }
     }
@@ -359,10 +392,14 @@ class _FridgeScreenState extends State<FridgeScreen> {
     // Если не вошел или облако пусто — грузим локально
     final prefs = await SharedPreferences.getInstance();
 
-    if (!mounted) return; // Снова проверка после await
+    if (!mounted || auth.currentUser?.uid != user?.uid) {
+      return;
+    } // Снова проверка после await
 
-    final savedString = prefs.getString('fridge_list');
-    if (savedString == null || savedString.isEmpty) return;
+    final savedString = prefs.getString('fridge_list_${user?.uid ?? 'guest'}');
+    if (savedString == null || savedString.isEmpty) {
+      return;
+    }
 
     try {
       final List<dynamic> decodedList = jsonDecode(savedString);
@@ -370,26 +407,32 @@ class _FridgeScreenState extends State<FridgeScreen> {
       // Станет:
       setState(() {
         _ingredients.clear();
-        _ingredients.addAll(decodedList
-            .map((e) => Ingredient.fromJson(e as Map<String, dynamic>)));
+        _ingredients.addAll(
+          decodedList.map(
+            (e) => Ingredient.fromJson(e as Map<String, dynamic>),
+          ),
+        );
       });
 
       // Синее/оранжевое информационное сообщение
       _showInfo(l10n.localDataLoaded, Colors.blue);
     } catch (e) {
-      await prefs.remove('fridge_list');
+      await prefs.remove('fridge_list_${user?.uid ?? 'guest'}');
     }
   }
 
   // Наша маленькая вспомогательная функция для показа сообщений
   void _showInfo(String message, Color color) {
-    if (!mounted) return; // Защита: не показываем сообщения на мертвом экране
+    if (!mounted) {
+      return;
+    } // Защита: не показываем сообщения на мертвом экране
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: color,
-        duration:
-            const Duration(seconds: 2), // Сообщение исчезнет через 2 секунды
+        duration: const Duration(
+          seconds: 2,
+        ), // Сообщение исчезнет через 2 секунды
       ),
     );
   }
@@ -428,14 +471,18 @@ class _FridgeScreenState extends State<FridgeScreen> {
 
   // Функция добавления нового продукта
   void _addIngredient() {
-    if (_controller.text.trim().isEmpty) return;
+    if (_controller.text.trim().isEmpty) {
+      return;
+    }
 
     setState(() {
-      _ingredients.add(Ingredient(
-        name: _controller.text.trim(),
-        id: null, // Четкий сигнал: «это ручной ввод, перевода нет»
-        expiryDate: _selectedExpiryDate,
-      ));
+      _ingredients.add(
+        Ingredient(
+          name: _controller.text.trim(),
+          id: null, // Четкий сигнал: «это ручной ввод, перевода нет»
+          expiryDate: _selectedExpiryDate,
+        ),
+      );
       // ...
     });
 
@@ -443,7 +490,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
   }
 
   String _getExpiredDaysText(DateTime? expiryDate) {
-    if (expiryDate == null) return '';
+    if (expiryDate == null) {
+      return '';
+    }
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final expiry = DateTime(expiryDate.year, expiryDate.month, expiryDate.day);
@@ -464,11 +513,13 @@ class _FridgeScreenState extends State<FridgeScreen> {
     final translatedName = getPopularProductName(product.id, l10n);
 
     setState(() {
-      _ingredients.add(Ingredient(
-        name: translatedName, // Записываем красивый перевод как снимок
-        id: product.id, // Сохраняем ID для динамической смены языка на лету
-        expiryDate: _selectedExpiryDate,
-      ));
+      _ingredients.add(
+        Ingredient(
+          name: translatedName, // Записываем красивый перевод как снимок
+          id: product.id, // Сохраняем ID для динамической смены языка на лету
+          expiryDate: _selectedExpiryDate,
+        ),
+      );
       _selectedExpiryDate = null; // Сбрасываем выбранную дату
     });
 
@@ -523,8 +574,10 @@ class _FridgeScreenState extends State<FridgeScreen> {
               },
               child: Text(
                 l10n.deleteAllButton,
-                style:
-                    TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: Colors.red,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -536,8 +589,7 @@ class _FridgeScreenState extends State<FridgeScreen> {
   @override
   void dispose() {
     _inviteController.dispose();
-    _controller
-        .dispose(); // Всегда очищаем контроллеры для предотвращения утечек памяти
+    _controller.dispose(); // Всегда очищаем контроллеры для предотвращения утечек памяти
     super.dispose();
   }
 
@@ -545,10 +597,128 @@ class _FridgeScreenState extends State<FridgeScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadFridgeData(); // Загружаем продукты из памяти смартфона
-      _loadDailyGenerationsLimit();
+      _initializePhotoAndFridge();
       _checkPremiumStatus();
     });
+  }
+
+  bool _fridgeReady = false;
+  bool _photoOpening = false;
+  XFile? _recoveredPhoto;
+
+  Future<void> _initializePhotoAndFridge() async {
+    final owner = auth.currentUser?.uid;
+    final quota = _loadDailyGenerationsLimit();
+    try {
+      await _loadFridgeData();
+    } finally {
+      if (mounted) {
+        setState(() => _fridgeReady = true);
+      }
+    }
+    await quota;
+    if (!mounted || auth.currentUser?.uid != owner) {
+      return;
+    }
+    try {
+      _recoveredPhoto = await PhotoImportScreen.recover(auth);
+      if (mounted &&
+          auth.currentUser?.uid == owner &&
+          _recoveredPhoto != null &&
+          _quotaReady &&
+          !_needsInvitation &&
+          !_testerDisabled) {
+        await _openPhotoImport();
+      }
+    } catch (_) {
+      // A stale camera cache must not prevent normal fridge use.
+    }
+  }
+
+  Future<void> _openPhotoImport() async {
+    final owner = auth.currentUser?.uid;
+    if (_photoOpening || !_fridgeReady || owner == null || !_quotaReady) {
+      return;
+    }
+    setState(() => _photoOpening = true);
+    try {
+      final recovered = _recoveredPhoto;
+      _recoveredPhoto = null;
+      final names = await Navigator.of(context).push<List<String>>(
+        MaterialPageRoute(
+          builder: (_) => PhotoImportScreen(
+            auth: auth,
+            apiBase: _apiBase,
+            recoveredFile: recovered,
+          ),
+        ),
+      );
+      if (!mounted ||
+          auth.currentUser?.uid != owner ||
+          names == null ||
+          names.isEmpty) {
+        return;
+      }
+      final l10n = AppLocalizations.of(context)!;
+      final existing = <String>{};
+      for (final item in _ingredients) {
+        existing.add(item.name.trim().toLowerCase());
+        if (item.id != null) {
+          existing.add(
+            getPopularProductName(item.id!, l10n).trim().toLowerCase(),
+          );
+        }
+      }
+      final additions = names
+          .where((name) => existing.add(name.trim().toLowerCase()))
+          .map((name) => Ingredient(name: name.trim()))
+          .toList();
+      if (additions.isEmpty) {
+        _showInfo(
+          photoText(
+            context,
+            'These products are already in your fridge.',
+            'Эти продукты уже есть в холодильнике.',
+            'Estos productos ya están en tu nevera.',
+          ),
+          Colors.blue,
+        );
+        return;
+      }
+      setState(() => _ingredients.addAll(additions));
+      try {
+        await _saveFridgeData();
+        if (!mounted || auth.currentUser?.uid != owner) {
+          return;
+        }
+        _showInfo(
+          photoText(
+            context,
+            'Added: ${additions.length}',
+            'Добавлено: ${additions.length}',
+            'Añadidos: ${additions.length}',
+          ),
+          Colors.green,
+        );
+      } catch (_) {
+        if (!mounted || auth.currentUser?.uid != owner) {
+          return;
+        }
+        _showInfo(
+          photoText(
+            context,
+            'Products are on screen, but saving could not be completed. Check your connection.',
+            'Продукты добавлены на экран, но сохранение не завершилось. Проверь подключение.',
+            'Los productos están en pantalla, pero no se completó el guardado. Comprueba la conexión.',
+          ),
+          Colors.orange,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _photoOpening = false);
+      }
+    }
   }
 
   // Temporary beta UI strings, grouped here so no generated localization
@@ -558,64 +728,67 @@ class _FridgeScreenState extends State<FridgeScreen> {
       'title': [
         'Join the closed beta',
         'Закрытое тестирование',
-        'Únete a la beta cerrada'
+        'Únete a la beta cerrada',
       ],
       'intro': [
         'Enter the invitation code you received from the developer. Access will open automatically.',
         'Введи код приглашения от разработчика. Доступ откроется автоматически.',
-        'Introduce el código que recibiste del desarrollador. El acceso se activará automáticamente.'
+        'Introduce el código que recibiste del desarrollador. El acceso se activará automáticamente.',
       ],
       'label': ['Invitation code', 'Код приглашения', 'Código de invitación'],
       'activate': ['Activate access', 'Активировать доступ', 'Activar acceso'],
       'retry': [
         'Check access again',
         'Проверить доступ ещё раз',
-        'Comprobar acceso de nuevo'
+        'Comprobar acceso de nuevo',
       ],
       'disabled': [
         'Access has been disabled. Contact the developer.',
         'Доступ отключён. Свяжись с разработчиком.',
-        'El acceso está desactivado. Contacta con el desarrollador.'
+        'El acceso está desactivado. Contacta con el desarrollador.',
       ],
       'invalid': [
         'Check the invitation code.',
         'Проверь код приглашения.',
-        'Revisa el código de invitación.'
+        'Revisa el código de invitación.',
       ],
       'unavailable': [
         'This code is invalid, expired or has no places left. Ask the developer for a new code.',
         'Код неверен, истёк или все места заняты. Попроси у разработчика новый код.',
-        'El código no es válido, ha caducado o no quedan plazas. Pide otro código al desarrollador.'
+        'El código no es válido, ha caducado o no quedan plazas. Pide otro código al desarrollador.',
       ],
       'rate': [
         'Too many attempts. Try again in 15 minutes.',
         'Слишком много попыток. Повтори через 15 минут.',
-        'Demasiados intentos. Inténtalo en 15 minutos.'
+        'Demasiados intentos. Inténtalo en 15 minutos.',
       ],
       'network': [
         'Could not confirm access. Check your connection and try again; retrying will not use another place.',
         'Не удалось подтвердить доступ. Проверь интернет и повтори: повторная активация не расходует ещё одно место.',
-        'No se pudo confirmar el acceso. Revisa tu conexión y vuelve a intentarlo; no se consumirá otra plaza.'
+        'No se pudo confirmar el acceso. Revisa tu conexión y vuelve a intentarlo; no se consumirá otra plaza.',
       ],
       'signin': [
         'Please sign in again.',
         'Войди в аккаунт заново.',
-        'Vuelve a iniciar sesión.'
+        'Vuelve a iniciar sesión.',
       ],
     };
     final language = Localizations.localeOf(context).languageCode;
     final index = language == 'ru'
         ? 1
         : language == 'es'
-            ? 2
-            : 0;
+        ? 2
+        : 0;
     return messages[key]![index];
   }
 
   Future<void> _activateInvitation() async {
-    if (_isActivating || _isQuotaLoading) return;
-    final code =
-        _inviteController.text.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
+    if (_isActivating || _isQuotaLoading) {
+      return;
+    }
+    final code = _inviteController.text
+        .replaceAll(RegExp(r'[\s-]'), '')
+        .toUpperCase();
     if (!RegExp(r'^[A-F0-9]{32}$').hasMatch(code)) {
       setState(() => _inviteError = 'invalid');
       return;
@@ -632,7 +805,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
       }
       final token = await user.getIdToken();
       if (token == null || token.isEmpty) {
-        if (mounted) setState(() => _inviteError = 'signin');
+        if (mounted) {
+          setState(() => _inviteError = 'signin');
+        }
         return;
       }
       final response = await http
@@ -640,15 +815,19 @@ class _FridgeScreenState extends State<FridgeScreen> {
             Uri.parse('$_apiBase/activate'),
             headers: {
               'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token'
+              'Authorization': 'Bearer $token',
             },
             body: jsonEncode({'code': code}),
           )
           .timeout(const Duration(seconds: 20));
-      if (!mounted || auth.currentUser?.uid != user.uid) return;
+      if (!mounted || auth.currentUser?.uid != user.uid) {
+        return;
+      }
       if (response.statusCode == 200) {
         final loaded = await _loadDailyGenerationsLimit();
-        if (!mounted || auth.currentUser?.uid != user.uid) return;
+        if (!mounted || auth.currentUser?.uid != user.uid) {
+          return;
+        }
         if (loaded) {
           _inviteController.clear();
         } else {
@@ -680,7 +859,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
         setState(() => _inviteError = 'network');
       }
     } finally {
-      if (mounted) setState(() => _isActivating = false);
+      if (mounted) {
+        setState(() => _isActivating = false);
+      }
     }
   }
 
@@ -694,13 +875,16 @@ class _FridgeScreenState extends State<FridgeScreen> {
         children: [
           const Icon(Icons.vpn_key_outlined, size: 48, color: Colors.green),
           const SizedBox(height: 16),
-          Text(_inviteText('title'),
-              textAlign: TextAlign.center,
-              style:
-                  const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+          Text(
+            _inviteText('title'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: 16),
-          Text(_inviteText(_testerDisabled ? 'disabled' : 'intro'),
-              textAlign: TextAlign.center),
+          Text(
+            _inviteText(_testerDisabled ? 'disabled' : 'intro'),
+            textAlign: TextAlign.center,
+          ),
           if (!_testerDisabled) ...[
             const SizedBox(height: 24),
             TextField(
@@ -712,48 +896,58 @@ class _FridgeScreenState extends State<FridgeScreen> {
               textInputAction: TextInputAction.done,
               maxLength: 64,
               decoration: InputDecoration(
-                  labelText: _inviteText('label'),
-                  border: const OutlineInputBorder()),
+                labelText: _inviteText('label'),
+                border: const OutlineInputBorder(),
+              ),
               onSubmitted: (_) {
-                if (!busy) _activateInvitation();
+                if (!busy) {
+                  _activateInvitation();
+                }
               },
             ),
             const SizedBox(height: 12),
             ElevatedButton(
               onPressed: busy ? null : _activateInvitation,
               style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.all(16)),
+                backgroundColor: Colors.green,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.all(16),
+              ),
               child: _isActivating
                   ? const SizedBox(
                       width: 22,
                       height: 22,
-                      child: CircularProgressIndicator(strokeWidth: 2))
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : Text(_inviteText('activate'), textAlign: TextAlign.center),
             ),
           ],
           if (_inviteError != null) ...[
             const SizedBox(height: 16),
-            Text(_inviteText(_inviteError!),
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.red.shade700)),
+            Text(
+              _inviteText(_inviteError!),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.red.shade700),
+            ),
           ],
           const SizedBox(height: 12),
           TextButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      await _loadDailyGenerationsLimit();
-                    },
-              child: Text(_inviteText('retry'), textAlign: TextAlign.center)),
+            onPressed: busy
+                ? null
+                : () async {
+                    await _loadDailyGenerationsLimit();
+                  },
+            child: Text(_inviteText('retry'), textAlign: TextAlign.center),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildFridgeBody() {
-    if (_needsInvitation || _testerDisabled) return _buildInvitationScreen();
+    if (_needsInvitation || _testerDisabled) {
+      return _buildInvitationScreen();
+    }
     final l10n = AppLocalizations.of(context)!;
 
     // SafeArea keeps the action above Android's system navigation bar.
@@ -791,7 +985,8 @@ class _FridgeScreenState extends State<FridgeScreen> {
                                 : Colors.grey,
                           ),
                           onPressed: () => _selectExpiryDate(
-                              context), // Вызываем наш календарь!
+                            context,
+                          ), // Вызываем наш календарь!
                         ),
                       ),
                     ),
@@ -806,15 +1001,31 @@ class _FridgeScreenState extends State<FridgeScreen> {
               ),
               const SizedBox(height: 16),
 
+              OutlinedButton.icon(
+                onPressed: _fridgeReady && _quotaReady && !_photoOpening
+                    ? _openPhotoImport
+                    : null,
+                icon: const Icon(Icons.add_a_photo_outlined),
+                label: Text(
+                  photoText(
+                    context,
+                    'Add products from a photo',
+                    'Добавить продукты по фото',
+                    'Añadir productos de una foto',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               // 2. Блок "Быстрый выбор" (Wrap)
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   l10n.quickSelectTitle,
                   style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey),
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -826,10 +1037,12 @@ class _FridgeScreenState extends State<FridgeScreen> {
                     ActionChip(
                       avatar: Text(_popularProducts[i].emoji),
                       label: Text(
-                          getPopularProductName(_popularProducts[i].id, l10n)),
+                        getPopularProductName(_popularProducts[i].id, l10n),
+                      ),
                       onPressed: () => _addPopularProduct(_popularProducts[i]),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20)),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
                     ),
                 ],
               ),
@@ -841,9 +1054,10 @@ class _FridgeScreenState extends State<FridgeScreen> {
                 child: Text(
                   l10n.dietTypeTitle,
                   style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey),
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -881,10 +1095,12 @@ class _FridgeScreenState extends State<FridgeScreen> {
                         final item = _ingredients[index];
 
                         // Рассчитываем три статуса продукта:
-                        final bool isExpired =
-                            isProductExpired(item.expiryDate);
-                        final bool isExpiringSoon =
-                            isProductExpiringSoon(item.expiryDate);
+                        final bool isExpired = isProductExpired(
+                          item.expiryDate,
+                        );
+                        final bool isExpiringSoon = isProductExpiringSoon(
+                          item.expiryDate,
+                        );
                         final bool isRedStatus =
                             item.isUrgent || isExpiringSoon;
 
@@ -895,7 +1111,8 @@ class _FridgeScreenState extends State<FridgeScreen> {
                         Color iconColor = Colors.grey;
 
                         if (isExpired) {
-                          cardColor = Colors.grey
+                          cardColor = Colors
+                              .grey
                               .shade300; // Мертвый серый цвет для просрочки
                           contentColor =
                               Colors.red.shade900; // Тревожный красный текст
@@ -903,16 +1120,18 @@ class _FridgeScreenState extends State<FridgeScreen> {
                           iconColor = Colors.red.shade900;
                         } else if (isRedStatus) {
                           cardColor = Colors
-                              .red.shade50; // Пастельно-красный для срочного
+                              .red
+                              .shade50; // Пастельно-красный для срочного
                           contentColor = Colors.red.shade900;
-                          leadingIcon = Icons
-                              .warning_amber_rounded; // Треугольник предупреждения ⚠️
+                          leadingIcon = Icons.warning_amber_rounded; // Треугольник предупреждения ⚠️
                           iconColor = Colors.red;
                         }
 
                         return Container(
                           margin: const EdgeInsets.symmetric(
-                              vertical: 6.0, horizontal: 4.0),
+                            vertical: 6.0,
+                            horizontal: 4.0,
+                          ),
                           decoration: BoxDecoration(
                             color: cardColor, // Наш динамический цвет
                             borderRadius: BorderRadius.circular(16.0),
@@ -926,20 +1145,22 @@ class _FridgeScreenState extends State<FridgeScreen> {
                           ),
                           child: ListTile(
                             contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16.0, vertical: 4.0),
+                              horizontal: 16.0,
+                              vertical: 4.0,
+                            ),
                             leading: IconButton(
                               icon: Icon(leadingIcon, color: iconColor),
                               onPressed: isExpired
                                   ? null
-                                  : () => _toggleUrgent(
-                                      index), // Просроченные продукты нельзя "разжаловать" из срочных!
+                                  : () => _toggleUrgent(index), // Просроченные продукты нельзя "разжаловать" из срочных!
                             ),
                             title: Text(
                               item.id != null
                                   ? getPopularProductName(
-                                      item.id!, l10n) // Переводим на лету!
-                                  : item
-                                      .name, // Показываем ручной ввод как есть
+                                      item.id!,
+                                      l10n,
+                                    ) // Переводим на лету!
+                                  : item.name, // Показываем ручной ввод как есть
                               style: TextStyle(
                                 fontWeight: (isExpired || isRedStatus)
                                     ? FontWeight.bold
@@ -951,8 +1172,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
                                 ? Text(
                                     isExpired
                                         ? _getExpiredDaysText(item.expiryDate)
-                                        : l10n.bestBefore(formatDate(item
-                                            .expiryDate)), // 🟢 Динамический перевод с датой!
+                                        : l10n.bestBefore(
+                                            formatDate(item.expiryDate),
+                                          ), // 🟢 Динамический перевод с датой!
                                     style: TextStyle(
                                       color: isExpired
                                           ? Colors.red.shade900
@@ -964,8 +1186,10 @@ class _FridgeScreenState extends State<FridgeScreen> {
                                   )
                                 : null,
                             trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline,
-                                  color: Colors.grey),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.grey,
+                              ),
                               onPressed: () => _removeIngredient(index),
                             ),
                           ),
@@ -975,8 +1199,10 @@ class _FridgeScreenState extends State<FridgeScreen> {
               const SizedBox(height: 16),
               // Блок настройки порций
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16.0,
+                  vertical: 8.0,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.green.shade50,
                   borderRadius: BorderRadius.circular(12.0),
@@ -995,7 +1221,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
                         Text(
                           l10n.portionsTitle,
                           style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold),
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ],
                     ),
@@ -1003,19 +1231,25 @@ class _FridgeScreenState extends State<FridgeScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.remove_circle_outline,
-                              color: Colors.green),
+                          icon: const Icon(
+                            Icons.remove_circle_outline,
+                            color: Colors.green,
+                          ),
                           onPressed:
                               _decreasePortions, // Теперь функция используется!
                         ),
                         Text(
                           '$_portions',
                           style: const TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.bold),
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.add_circle_outline,
-                              color: Colors.green),
+                          icon: const Icon(
+                            Icons.add_circle_outline,
+                            color: Colors.green,
+                          ),
                           onPressed:
                               _increasePortions, // Теперь функция используется!
                         ),
@@ -1028,7 +1262,8 @@ class _FridgeScreenState extends State<FridgeScreen> {
               if (_isUserPremium && _premiumExpirationDate != null)
                 Padding(
                   padding: const EdgeInsets.only(
-                      bottom: 12.0), // Отступ от надписи до кнопки
+                    bottom: 12.0,
+                  ), // Отступ от надписи до кнопки
                   child: Center(
                     child: Text(
                       l10n.premiumActiveUntil(_premiumExpirationDate!),
@@ -1045,7 +1280,9 @@ class _FridgeScreenState extends State<FridgeScreen> {
             ],
           );
 
-          if (useScrollableFooter) return content;
+          if (useScrollableFooter) {
+            return content;
+          }
 
           return Column(
             children: [
@@ -1095,15 +1332,14 @@ class _FridgeScreenState extends State<FridgeScreen> {
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             ),
-            onPressed:
-                (_isQuotaLoading || _isOpeningRecipe) ? null : _openRecipe,
+            onPressed: (_isQuotaLoading || _isOpeningRecipe)
+                ? null
+                : _openRecipe,
             child: (_isQuotaLoading || _isOpeningRecipe)
                 ? const SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                    ),
+                    child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : Text(l10n.generateButton, textAlign: TextAlign.center),
           ),
